@@ -1,0 +1,72 @@
+name: cafe-webhook
+
+# 웹훅 방식: DISCORD_WEBHOOK_URL 하나만 등록하면 됩니다. (README: webhook/README.md)
+# 웹훅과 봇 토큰을 둘 다 등록했다면 cafe-bot.yml 쪽만 실행되고 이 워크플로는 쉽니다.
+
+on:
+  schedule:
+    # 5분마다 확인합니다. (GitHub 무료 플랜은 실제 실행이 몇 분 늦을 수 있습니다)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "테스트 메시지만 보내기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # webhook/state.json 을 저장소에 커밋하기 위해 필요
+
+concurrency:
+  group: cafe-webhook
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      # Settings > Secrets and variables > Actions 에 등록하는 값
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+      DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+    steps:
+      - name: 안내
+        if: env.DISCORD_WEBHOOK_URL == '' || (env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != '')
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL 시크릿이 없어 실행하지 않습니다."
+            echo "webhook/README.md 를 보고 웹훅 URL 을 등록해 주세요."
+          else
+            echo "DISCORD_TOKEN 과 DISCORD_CHANNEL_ID 가 함께 등록되어 있어 봇 방식(cafe-bot.yml)이 대신 알립니다."
+            echo "웹훅으로 받고 싶다면 두 값을 지워 주세요."
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.DISCORD_WEBHOOK_URL != '' && (env.DISCORD_TOKEN == '' || env.DISCORD_CHANNEL_ID == '')
+
+      - name: 카페 확인
+        if: env.DISCORD_WEBHOOK_URL != '' && (env.DISCORD_TOKEN == '' || env.DISCORD_CHANNEL_ID == '')
+        env:
+          # 카페·알림 설정은 저장소 맨 위의 config.json 에서 합니다. (README 참고)
+          # 아래처럼 환경변수를 적으면 config.json 보다 우선합니다.
+          CAFE_CLUB_ID: ""
+          CAFE_URL_NAME: ""
+          CAFE_WRITERS: ""
+          CAFE_PAGES: ""
+          MENTION_TYPE: ""
+          INCLUDE_KEYWORDS: ""
+          EXCLUDE_KEYWORDS: ""
+          EMBED_COLOR: ""
+        run: python3 webhook/cafe_watch.py ${{ inputs.test && '--test' || '' }}
+
+      - name: 기록 저장
+        if: env.DISCORD_WEBHOOK_URL != '' && (env.DISCORD_TOKEN == '' || env.DISCORD_CHANNEL_ID == '')
+        run: |
+          if [ -n "$(git status --porcelain webhook/state.json)" ]; then
+            git config user.name "cafe-bot"
+            git config user.email "cafe-bot@users.noreply.github.com"
+            git add webhook/state.json
+            git commit -m "update webhook state"
+            git push
+          fi
